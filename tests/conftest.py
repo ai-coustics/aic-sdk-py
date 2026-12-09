@@ -10,38 +10,31 @@ import aic_sdk as aic
 _LICENSE_KEY = os.environ.get("AIC_SDK_LICENSE")
 
 
+def model_path(model_id):
+    """Returns the path of a model file, downloading it into ./models if needed."""
+    return aic.Model.download(model_id, "./models")
+
+
 @pytest.fixture
 def model():
-    model_id = "quail-vf-2.3-s-16khz"
-    model_path = aic.Model.download(model_id, "./models")
-    return aic.Model.from_file(model_path)
+    return aic.Model.from_file(model_path("quail-vf-2.3-s-16khz"))
 
 
 @pytest.fixture
 def vad_model():
-    model_id = "vad-ms-2.1-xxs-16khz"
-    model_path = aic.Model.download(model_id, "./models")
-    return aic.Model.from_file(model_path)
+    return aic.Model.from_file(model_path("vad-ms-2.1-xxs-16khz"))
 
 
 @pytest.fixture
 def analysis_model():
     # The analyzer requires an analysis model (Tyto), not an enhancement model.
-    model_id = "tyto-1.2-l-16khz"
-    model_path = aic.Model.download(model_id, "./models")
-    return aic.Model.from_file(model_path)
+    return aic.Model.from_file(model_path("tyto-1.2-l-16khz"))
 
 
 @pytest.fixture
-def processor(request):
+def enhancer(request):
     model = request.getfixturevalue("model")
-    return aic.Processor(model, _LICENSE_KEY)
-
-
-@pytest.fixture
-def processor_async(request):
-    model = request.getfixturevalue("model")
-    return aic.ProcessorAsync(model, _LICENSE_KEY)
+    return aic.Enhancer(model, _LICENSE_KEY)
 
 
 @pytest.fixture
@@ -51,28 +44,13 @@ def vad(request):
 
 
 @pytest.fixture
-def vad_async(request):
-    model = request.getfixturevalue("vad_model")
-    return aic.VadAsync(model, _LICENSE_KEY)
-
-
-@pytest.fixture
 def license_key():
     return _LICENSE_KEY
 
 
-def create_processor_or_skip(model, license_key):
+def create_enhancer_or_skip(model, license_key):
     try:
-        return aic.Processor(model, license_key)
-    except aic.LicenseVersionUnsupportedError:
-        pytest.skip("License version incompatible with SDK version")
-    except aic.LicenseExpiredError:
-        pytest.skip("License has expired")
-
-
-def create_processor_async_or_skip(model, license_key):
-    try:
-        return aic.ProcessorAsync(model, license_key)
+        return aic.Enhancer(model, license_key)
     except aic.LicenseVersionUnsupportedError:
         pytest.skip("License version incompatible with SDK version")
     except aic.LicenseExpiredError:
@@ -82,15 +60,6 @@ def create_processor_async_or_skip(model, license_key):
 def create_vad_or_skip(model, license_key):
     try:
         return aic.Vad(model, license_key)
-    except aic.LicenseVersionUnsupportedError:
-        pytest.skip("License version incompatible with SDK version")
-    except aic.LicenseExpiredError:
-        pytest.skip("License has expired")
-
-
-def create_vad_async_or_skip(model, license_key):
-    try:
-        return aic.VadAsync(model, license_key)
     except aic.LicenseVersionUnsupportedError:
         pytest.skip("License version incompatible with SDK version")
     except aic.LicenseExpiredError:

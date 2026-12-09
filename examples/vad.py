@@ -19,7 +19,7 @@ def main():
     license_key = os.environ["AIC_SDK_LICENSE"]
     model_path = aic.Model.download("vad-ms-2.1-xxs-16khz", Path.cwd() / "models")
     model = aic.Model.from_file(model_path)
-    config = aic.ProcessorConfig.optimal(model)
+    config = aic.AudioConfig.optimal(model)
     vad = aic.Vad(model, license_key, config)
     context = vad.get_context()
 
@@ -30,7 +30,7 @@ def main():
     # modify the audio and returns nothing; it only updates the prediction on the context.
     #
     # When enhancement and VAD run together, feed the VAD the original input audio rather than
-    # the enhanced output of Processor.process().
+    # the enhanced output of Enhancer.process().
     audio_block = np.zeros(config.block_size, dtype=np.float32)
     vad.process(audio_block)
 

@@ -4,8 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from conftest import (
-    create_processor_async_or_skip,
-    create_processor_or_skip,
+    create_enhancer_or_skip,
     create_vad_or_skip,
 )
 
@@ -14,28 +13,21 @@ import aic_sdk as aic
 
 def test_empty_license_key_raises_license_format_invalid_error(model):
     with pytest.raises(aic.LicenseFormatInvalidError) as exc_info:
-        aic.Processor(model, "")
+        aic.Enhancer(model, "")
     assert exc_info.value.message
     assert isinstance(exc_info.value.message, str)
 
 
 def test_invalid_license_key_raises_license_format_invalid_error(model):
     with pytest.raises(aic.LicenseFormatInvalidError) as exc_info:
-        aic.Processor(model, "not-a-valid-license-key")
+        aic.Enhancer(model, "not-a-valid-license-key")
     assert exc_info.value.message
     assert len(exc_info.value.message) > 0
 
 
 def test_whitespace_license_key_raises_license_format_invalid_error(model):
     with pytest.raises(aic.LicenseFormatInvalidError):
-        aic.Processor(model, "   ")
-
-
-@pytest.mark.asyncio
-async def test_invalid_license_key_raises_license_format_invalid_error_async(model):
-    with pytest.raises(aic.LicenseFormatInvalidError) as exc_info:
-        aic.ProcessorAsync(model, "invalid-key")
-    assert exc_info.value.message
+        aic.Enhancer(model, "   ")
 
 
 def test_nonexistent_model_file_raises_filesystem_error():
@@ -152,110 +144,99 @@ async def test_nonexistent_model_id_raises_model_download_error_async_with_path_
 def test_process_before_initialize_raises_model_not_initialized_error(
     model, license_key
 ):
-    processor = create_processor_or_skip(model, license_key)
+    enhancer = create_enhancer_or_skip(model, license_key)
     audio = np.zeros(480, dtype=np.float32)
     with pytest.raises(aic.NotInitializedError) as exc_info:
-        processor.process(audio)
+        enhancer.process(audio)
     assert exc_info.value.message
 
 
 def test_reset_before_initialize_does_not_raise(model, license_key):
-    """reset() cannot fail, not even before the processor has been initialized."""
-    processor = create_processor_or_skip(model, license_key)
-    ctx = processor.get_context()
+    """reset() cannot fail, not even before the enhancer has been initialized."""
+    enhancer = create_enhancer_or_skip(model, license_key)
+    ctx = enhancer.get_context()
     assert ctx.reset() is None
 
 
 def test_2d_block_raises_type_error(model, license_key):
     """process() only accepts 1D mono blocks; a 2D array fails argument conversion."""
-    processor = create_processor_or_skip(model, license_key)
-    config = aic.ProcessorConfig(48000, 480, False)
-    processor.initialize(config)
+    enhancer = create_enhancer_or_skip(model, license_key)
+    config = aic.AudioConfig(48000, 480, False)
+    enhancer.initialize(config)
     audio = np.zeros((2, 480), dtype=np.float32)
     with pytest.raises(TypeError):
-        processor.process(audio)
+        enhancer.process(audio)
 
 
 def test_smaller_block_size_raises_audio_config_mismatch_error(model, license_key):
-    processor = create_processor_or_skip(model, license_key)
-    config = aic.ProcessorConfig(48000, 480, variable_block_size=False)
-    processor.initialize(config)
+    enhancer = create_enhancer_or_skip(model, license_key)
+    config = aic.AudioConfig(48000, 480, variable_block_size=False)
+    enhancer.initialize(config)
     audio = np.zeros(240, dtype=np.float32)
     with pytest.raises(aic.AudioConfigMismatchError) as exc_info:
-        processor.process(audio)
+        enhancer.process(audio)
     assert exc_info.value.message
 
 
 def test_larger_block_size_raises_audio_config_mismatch_error(model, license_key):
-    processor = create_processor_or_skip(model, license_key)
-    config = aic.ProcessorConfig(48000, 480, variable_block_size=False)
-    processor.initialize(config)
+    enhancer = create_enhancer_or_skip(model, license_key)
+    config = aic.AudioConfig(48000, 480, variable_block_size=False)
+    enhancer.initialize(config)
     audio = np.zeros(960, dtype=np.float32)
     with pytest.raises(aic.AudioConfigMismatchError) as exc_info:
-        processor.process(audio)
+        enhancer.process(audio)
     assert exc_info.value.message
-
-
-@pytest.mark.asyncio
-async def test_2d_block_raises_type_error_async(model, license_key):
-    """process_async() only accepts 1D mono blocks; a 2D array fails argument conversion."""
-    processor = create_processor_async_or_skip(model, license_key)
-    config = aic.ProcessorConfig(48000, 480, False)
-    await processor.initialize_async(config)
-    audio = np.zeros((2, 480), dtype=np.float32)
-    with pytest.raises(TypeError):
-        await processor.process_async(audio)
 
 
 def test_unsupported_sample_rate_raises_audio_config_unsupported_error(
     model, license_key
 ):
-    processor = create_processor_or_skip(model, license_key)
-    config = aic.ProcessorConfig(1, 480, False)
+    enhancer = create_enhancer_or_skip(model, license_key)
+    config = aic.AudioConfig(1, 480, False)
     with pytest.raises(aic.AudioConfigUnsupportedError) as exc_info:
-        processor.initialize(config)
+        enhancer.initialize(config)
     assert exc_info.value.message
 
 
 def test_zero_block_size_raises_audio_config_unsupported_error(model, license_key):
-    processor = create_processor_or_skip(model, license_key)
-    config = aic.ProcessorConfig(48000, 0, False)
+    enhancer = create_enhancer_or_skip(model, license_key)
+    config = aic.AudioConfig(48000, 0, False)
     with pytest.raises(aic.AudioConfigUnsupportedError) as exc_info:
-        processor.initialize(config)
+        enhancer.initialize(config)
     assert exc_info.value.message
 
 
 def test_enhancement_level_above_max_raises_parameter_out_of_range_error(
     model, license_key
 ):
-    processor = create_processor_or_skip(model, license_key)
-    config = aic.ProcessorConfig(48000, 480, False)
-    processor.initialize(config)
-    ctx = processor.get_context()
+    enhancer = create_enhancer_or_skip(model, license_key)
+    config = aic.AudioConfig(48000, 480, False)
+    enhancer.initialize(config)
+    ctx = enhancer.get_context()
     with pytest.raises(aic.ParameterOutOfRangeError) as exc_info:
-        ctx.set_parameter(aic.ProcessorParameter.EnhancementLevel, 5.0)
+        ctx.set_parameter(aic.EnhancerParameter.EnhancementLevel, 5.0)
     assert exc_info.value.message
 
 
 def test_enhancement_level_negative_raises_parameter_out_of_range_error(
     model, license_key
 ):
-    processor = create_processor_or_skip(model, license_key)
-    config = aic.ProcessorConfig(48000, 480, False)
-    processor.initialize(config)
-    ctx = processor.get_context()
+    enhancer = create_enhancer_or_skip(model, license_key)
+    config = aic.AudioConfig(48000, 480, False)
+    enhancer.initialize(config)
+    ctx = enhancer.get_context()
     with pytest.raises(aic.ParameterOutOfRangeError) as exc_info:
-        ctx.set_parameter(aic.ProcessorParameter.EnhancementLevel, -0.5)
+        ctx.set_parameter(aic.EnhancerParameter.EnhancementLevel, -0.5)
     assert exc_info.value.message
 
 
 def test_bypass_above_max_raises_parameter_out_of_range_error(model, license_key):
-    processor = create_processor_or_skip(model, license_key)
-    config = aic.ProcessorConfig(48000, 480, False)
-    processor.initialize(config)
-    ctx = processor.get_context()
+    enhancer = create_enhancer_or_skip(model, license_key)
+    config = aic.AudioConfig(48000, 480, False)
+    enhancer.initialize(config)
+    ctx = enhancer.get_context()
     with pytest.raises(aic.ParameterOutOfRangeError) as exc_info:
-        ctx.set_parameter(aic.ProcessorParameter.Bypass, 2.0)
+        ctx.set_parameter(aic.EnhancerParameter.Bypass, 2.0)
     assert exc_info.value.message
 
 
@@ -347,7 +328,7 @@ def test_error_is_base_exception_subclass(error_class):
 
 def test_license_format_invalid_error_has_message_attribute(model):
     try:
-        aic.Processor(model, "invalid")
+        aic.Enhancer(model, "invalid")
     except aic.LicenseFormatInvalidError as e:
         assert hasattr(e, "message")
         assert isinstance(e.message, str)
@@ -374,27 +355,27 @@ def test_filesystem_error_has_message_attribute():
 
 def test_license_format_invalid_error_message_is_descriptive(model):
     try:
-        aic.Processor(model, "bad-key")
+        aic.Enhancer(model, "bad-key")
     except aic.LicenseFormatInvalidError as e:
         assert len(e.message) > 10
         assert len(str(e)) > 0
 
 
 def test_audio_config_unsupported_error_message_is_descriptive(model, license_key):
-    processor = create_processor_or_skip(model, license_key)
-    config = aic.ProcessorConfig(48000, 0, False)
+    enhancer = create_enhancer_or_skip(model, license_key)
+    config = aic.AudioConfig(48000, 0, False)
     try:
-        processor.initialize(config)
+        enhancer.initialize(config)
     except aic.AudioConfigUnsupportedError as e:
         assert len(e.message) > 10
 
 
 def test_parameter_out_of_range_error_message_is_descriptive(model, license_key):
-    processor = create_processor_or_skip(model, license_key)
-    config = aic.ProcessorConfig(48000, 480, False)
-    processor.initialize(config)
-    ctx = processor.get_context()
+    enhancer = create_enhancer_or_skip(model, license_key)
+    config = aic.AudioConfig(48000, 480, False)
+    enhancer.initialize(config)
+    ctx = enhancer.get_context()
     try:
-        ctx.set_parameter(aic.ProcessorParameter.EnhancementLevel, 999.0)
+        ctx.set_parameter(aic.EnhancerParameter.EnhancementLevel, 999.0)
     except aic.ParameterOutOfRangeError as e:
         assert len(e.message) > 10

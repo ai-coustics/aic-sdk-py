@@ -39,18 +39,18 @@ def main():
 
     # Create an optimal config from the model
     print("\nCreate optimal config from model")
-    config = aic.ProcessorConfig.optimal(model)
+    config = aic.AudioConfig.optimal(model)
     print(f"  Optimal config: {config}")
 
-    # Create and initialize processor in one step
-    print("\nCreate and initialize processor")
-    processor = aic.Processor(model, license_key, config)
-    print(f"  Processor created and initialized with: {config}")
+    # Create and initialize enhancer in one step
+    print("\nCreate and initialize enhancer")
+    enhancer = aic.Enhancer(model, license_key, config)
+    print(f"  Enhancer created and initialized with: {config}")
 
-    # Create processor context
-    print("\nCreate processor context")
-    proc_ctx = processor.get_context()
-    print(f"  Audio delay: {proc_ctx.get_audio_delay()} samples")
+    # Create enhancer context
+    print("\nCreate enhancer context")
+    enhancer_context = enhancer.get_context()
+    print(f"  Audio delay: {enhancer_context.get_audio_delay()} samples")
 
     # Process audio
     print("\nProcess audio block (mono)")
@@ -60,29 +60,29 @@ def main():
     audio_block[:100] = 0.5
 
     print(f"  Before processing - first 5: {audio_block[:5]}")
-    audio_processed = processor.process(audio_block)
+    audio_processed = enhancer.process(audio_block)
     print(f"  After processing - first 5: {audio_processed[:5]}")
 
     # Adjust enhancement parameters
     print("\nAdjust enhancement parameters")
     print(
-        f"  Current enhancement level: {proc_ctx.get_parameter(aic.ProcessorParameter.EnhancementLevel)}"
+        f"  Current enhancement level: {enhancer_context.get_parameter(aic.EnhancerParameter.EnhancementLevel)}"
     )
 
-    proc_ctx.set_parameter(aic.ProcessorParameter.EnhancementLevel, 0.8)
+    enhancer_context.set_parameter(aic.EnhancerParameter.EnhancementLevel, 0.8)
     print(
-        f"  New enhancement level: {proc_ctx.get_parameter(aic.ProcessorParameter.EnhancementLevel)}"
+        f"  New enhancement level: {enhancer_context.get_parameter(aic.EnhancerParameter.EnhancementLevel)}"
     )
 
-    # Reset processor state
-    print("\nReset processor context")
-    proc_ctx.reset()
-    print("  Processor state reset")
+    # Reset enhancer state
+    print("\nReset enhancer context")
+    enhancer_context.reset()
+    print("  Enhancer state reset")
 
-    # End the telemetry session explicitly instead of waiting for the processor to be garbage-collected
+    # End the telemetry session explicitly instead of waiting for the enhancer to be garbage-collected
     print("\nTerminate telemetry session")
-    processor.terminate_session()
-    print("  Processor telemetry session terminated")
+    enhancer.terminate_session()
+    print("  Enhancer telemetry session terminated")
 
     # Voice activity detection uses a separate Vad; see examples/vad.py.
 

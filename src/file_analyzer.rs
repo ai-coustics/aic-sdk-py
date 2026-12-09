@@ -46,13 +46,15 @@ impl FileAnalyzer {
     /// instance analyze mono buffers with different sample rates or step sizes.
     ///
     /// Args:
-    ///     model: The loaded model instance
+    ///     model: The loaded analysis model.
     ///     license_key: License key for the ai-coustics SDK
     ///         (generate your key at <https://developers.ai-coustics.com/>)
     ///
     /// Raises:
-    ///     LicenseFormatInvalidError: If the license key string contains null bytes.
-    ///     RuntimeError: If the analyzer pair cannot be created.
+    ///     LicenseFormatInvalidError: If the license key format is incorrect.
+    ///     LicenseVersionUnsupportedError: If the license version is not compatible with the SDK version.
+    ///     LicenseExpiredError: If the license key has expired.
+    ///     ModelTypeUnsupportedError: If the model is not an analysis model.
     ///
     /// Example:
     ///     >>> analyzer = aic.FileAnalyzer(model, license_key)
@@ -61,11 +63,7 @@ impl FileAnalyzer {
         // Identify as the Python wrapper before any SDK object is created. Must stay first: the
         // `aic_sdk::FileAnalyzer::new` call below creates an analyzer pair, which sets the Rust
         // wrapper id; the SDK keeps the first id it is given, so this one wins.
-        //
-        // SAFETY: This function has no safety requirements.
-        unsafe {
-            aic_sdk::set_sdk_id(3);
-        }
+        crate::aic_set_sdk_wrapper_id(3);
 
         let model_ref = model.borrow();
 
@@ -94,9 +92,36 @@ impl FileAnalyzer {
 }
 
 // Separate impl block for numpy methods — numpy types don't implement PyStubType,
-// so this block is excluded from stub generation and kept manually in aic_sdk.pyi.
+// so its method stubs and matching docstrings are supplied by stub-gen/src/main.rs.
 #[pymethods]
 impl FileAnalyzer {
+    /// Analyzes a complete mono audio buffer.
+    ///
+    /// The input must contain mono float32 samples at sample_rate. No channel mixing
+    /// is performed. The collector handles resampling to the model's native sample rate.
+    ///
+    /// The analyzer evaluates five-second windows. FileAnalyzer buffers a window starting
+    /// at sample 0, runs the analyzer once, resets, then repeats with a window starting
+    /// step_samples later. If audio is shorter than or equal to five seconds, it is padded
+    /// with silence and a single result is returned. For longer signals, only complete
+    /// five-second windows are analyzed after the first window.
+    ///
+    /// Args:
+    ///     audio: 1D NumPy array of mono float32 samples to analyze.
+    ///     sample_rate: Sample rate of audio in Hz.
+    ///     step_samples: Number of samples to advance between analysis results. Defaults
+    ///            to the model's window size (no overlap) if None.
+    ///
+    /// Returns:
+    ///     A list of AnalysisResult values, one per analysis window.
+    ///
+    /// Raises:
+    ///     AudioConfigUnsupportedError: If the sample rate or step size is unsupported.
+    ///
+    /// Example:
+    ///
+    ///     >>> results = analyzer.analyze(audio, 16000)
+    ///     >>> print(results[0].risk_score)
     #[pyo3(signature = (audio, sample_rate, step_samples=None))]
     pub fn analyze<'py>(
         &mut self,

@@ -21,18 +21,18 @@ import aic_sdk as aic
 
 
 def _load_audio_original(input_wav: str) -> tuple[np.ndarray, int]:
-    """Load audio and downmix to mono float32, since the processor only supports mono audio."""
+    """Load audio and downmix to mono float32, since the enhancer only supports mono audio."""
     # always_2d gives (frames, channels), including a singleton channel for mono files.
     audio, sample_rate = sf.read(input_wav, dtype="float32", always_2d=True)
     return audio.mean(axis=1), sample_rate
 
 
 async def process_chunk(
-    processor: aic.ProcessorAsync,
+    enhancer: aic.Enhancer,
     chunk: np.ndarray,
     block_size: int,
 ) -> np.ndarray:
-    """Process a single audio chunk with the given processor."""
+    """Process a single audio chunk with the given enhancer."""
     if chunk.ndim != 1:
         raise ValueError(f"Expected mono audio, got shape {chunk.shape}")
 
@@ -45,7 +45,7 @@ async def process_chunk(
     process_block[:valid_samples] = chunk
 
     # Process the chunk
-    processed_chunk = await processor.process_async(process_block)
+    processed_chunk = await asyncio.to_thread(enhancer.process, process_block)
 
     # Return only the valid part
     return processed_chunk[:valid_samples]
@@ -56,29 +56,29 @@ async def process_single_file(
     output_wav: str,
     enhancement_level: float | None,
     model: aic.Model,
-    processor: aic.ProcessorAsync,
-    processor_idx: int,
+    enhancer: aic.Enhancer,
+    enhancer_idx: int,
 ) -> None:
-    """Process a single file with a reusable processor."""
-    # Load audio, downmixed to mono (the processor only supports mono audio)
+    """Process a single file with a reusable enhancer."""
+    # Load audio, downmixed to mono (the enhancer only supports mono audio)
     audio_input, sample_rate = _load_audio_original(input_wav)
 
     # Create optimal config using the file's original sample rate
-    config = aic.ProcessorConfig.optimal(model, sample_rate=sample_rate)
+    config = aic.AudioConfig.optimal(model, sample_rate=sample_rate)
 
-    # Re-initialize the processor with the new config for this file
-    await processor.initialize_async(config)
-    proc_ctx = processor.get_context()
+    # Re-initialize the enhancer with the new config for this file
+    enhancer.initialize(config)
+    enhancer_context = enhancer.get_context()
 
-    # Reset processor state to clear any previous file's data
-    proc_ctx.reset()
+    # Reset enhancer state to clear any previous file's data
+    enhancer_context.reset()
 
     # Process two zero blocks before the actual file to test state dependency
     zero_block = np.zeros(config.block_size, dtype=np.float32)
-    await processor.process_async(zero_block)
-    await processor.process_async(zero_block)
+    await asyncio.to_thread(enhancer.process, zero_block)
+    await asyncio.to_thread(enhancer.process, zero_block)
 
-    latency_samples = proc_ctx.get_audio_delay()
+    latency_samples = enhancer_context.get_audio_delay()
 
     # Pad the input audio with zeros at the end to account for the audio delay
     padding = np.zeros(latency_samples, dtype=np.float32)
@@ -89,31 +89,31 @@ async def process_single_file(
 
     # Set Enhancement Parameter if provided
     if enhancement_level is not None:
-        proc_ctx.set_parameter(
-            aic.ProcessorParameter.EnhancementLevel, enhancement_level
+        enhancer_context.set_parameter(
+            aic.EnhancerParameter.EnhancementLevel, enhancement_level
         )
     else:
         # Use model's default enhancement level
-        enhancement_level = proc_ctx.get_parameter(
-            aic.ProcessorParameter.EnhancementLevel
+        enhancement_level = enhancer_context.get_parameter(
+            aic.EnhancerParameter.EnhancementLevel
         )
 
     # Initialize output array
     output = np.zeros_like(audio_input)
 
-    # Process the entire file sequentially with this processor
+    # Process the entire file sequentially with this enhancer
     num_chunks = (audio_input_size + model_block_size - 1) // model_block_size
 
     with tqdm(
         total=num_chunks,
         desc=f"Processing {os.path.basename(input_wav)}",
-        position=processor_idx,
+        position=enhancer_idx,
     ) as pbar:
         for chunk_start in range(0, audio_input_size, model_block_size):
             chunk = audio_input[chunk_start : chunk_start + model_block_size]
 
             # Process the chunk
-            processed = await process_chunk(processor, chunk, model_block_size)
+            processed = await process_chunk(enhancer, chunk, model_block_size)
 
             output[chunk_start : chunk_start + processed.shape[0]] = processed
             pbar.update(1)
@@ -139,24 +139,22 @@ async def process_multiple_files(
     model_path = aic.Model.download(model_name, "./models")
     model = aic.Model.from_file(model_path)
 
-    # Create processors once and reuse them for all files
-    processors = [
-        aic.ProcessorAsync(model, license_key) for _ in range(max_parallel_files)
-    ]
+    # Create enhancers once and reuse them for all files
+    enhancers = [aic.Enhancer(model, license_key) for _ in range(max_parallel_files)]
 
     # Get the enhancement level (either provided or model default)
-    temp_config = aic.ProcessorConfig.optimal(model)
-    await processors[0].initialize_async(temp_config)
-    temp_ctx = processors[0].get_context()
+    temp_config = aic.AudioConfig.optimal(model)
+    enhancers[0].initialize(temp_config)
+    temp_ctx = enhancers[0].get_context()
 
     # Validate and get the actual enhancement level that will be used
     if enhancement_level is not None:
         temp_ctx.set_parameter(
-            aic.ProcessorParameter.EnhancementLevel, enhancement_level
+            aic.EnhancerParameter.EnhancementLevel, enhancement_level
         )
         display_level = enhancement_level
     else:
-        display_level = temp_ctx.get_parameter(aic.ProcessorParameter.EnhancementLevel)
+        display_level = temp_ctx.get_parameter(aic.EnhancerParameter.EnhancementLevel)
 
     # Get output directory for summary
     if output_files:
@@ -175,14 +173,14 @@ async def process_multiple_files(
         batch_input_files = input_files[batch_start:batch_end]
         batch_output_files = output_files[batch_start:batch_end]
 
-        # Create tasks for this batch, reusing processors
+        # Create tasks for this batch, reusing enhancers
         tasks = [
             process_single_file(
                 batch_input_files[i],
                 batch_output_files[i],
                 enhancement_level,
                 model,
-                processors[i],
+                enhancers[i],
                 i,
             )
             for i in range(len(batch_input_files))

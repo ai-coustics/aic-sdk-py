@@ -6,14 +6,13 @@ use std::path::PathBuf;
 
 /// High-level wrapper for an ai-coustics model.
 ///
-/// This class provides a safe, Python-friendly interface to the underlying C library.
-/// It handles memory management automatically.
+/// A single model instance can be shared by multiple compatible processors.
 ///
 /// Example:
 ///     >>> model = Model.from_file("/path/to/model.aicmodel")
-///     >>> processor = Processor(model, license_key)
-///     >>> config = ProcessorConfig.optimal(model)
-///     >>> processor.initialize(config)
+///     >>> enhancer = Enhancer(model, license_key)
+///     >>> config = AudioConfig.optimal(model)
+///     >>> enhancer.initialize(config)
 #[gen_stub_pyclass]
 #[pyclass(module = "aic_sdk")]
 pub struct Model {
@@ -23,9 +22,14 @@ pub struct Model {
 #[gen_stub_pymethods]
 #[pymethods]
 impl Model {
-    /// Creates a new model instance from a file.
+    /// Creates a new model instance from a model file.
     ///
-    /// Multiple models can be loaded for enhancement, voice activity detection, or analysis.
+    /// A single model instance can be shared by multiple compatible processors.
+    ///
+    /// File requirements:
+    ///     The model data is memory-mapped from the file, not copied into the process. Make sure
+    ///     the file is not modified or deleted while the model, or any object created from it, is
+    ///     alive.
     ///
     /// Args:
     ///     path: Path to the model file (.aicmodel). You can download models manually
@@ -36,14 +40,18 @@ impl Model {
     ///     A new Model instance.
     ///
     /// Raises:
-    ///     RuntimeError: If model creation fails.
+    ///     ModelInvalidError: If the model file is invalid or corrupted.
+    ///     ModelVersionUnsupportedError: If the model version is not compatible with the SDK version.
+    ///     FilePathInvalidError: If the path to the model file is invalid.
+    ///     FileSystemError: If the model file could not be opened due to a filesystem error.
+    ///     ModelDataUnalignedError: If the model data is not aligned to 64 bytes.
     ///
     /// See Also:
     ///     <https://artifacts.ai-coustics.io> for available model IDs and downloads.
     ///
     /// Example:
     ///     >>> model = Model.from_file("/path/to/model.aicmodel")
-    ///     >>> model = Model.from_file(Path.cwd() / "model.aicmodel"))
+    ///     >>> model = Model.from_file(Path.cwd() / "model.aicmodel")
     #[staticmethod]
     fn from_file(path: PathBuf) -> PyResult<Self> {
         let inner = aic_sdk::Model::from_file(&path).map_err(to_py_err)?;
@@ -52,14 +60,15 @@ impl Model {
 
     /// Downloads a model file from the ai-coustics artifact CDN.
     ///
-    /// This method fetches the model manifest, verifies that the requested model
-    /// exists in a version compatible with this library, and downloads the model
-    /// file to the specified directory. If the model file already exists, it will not
-    /// be re-downloaded. If the existing file's checksum does not match, the model will
-    /// be downloaded and the existing file will be replaced.
+    /// This method verifies that the requested model exists in a version compatible
+    /// with this library, and downloads the model file to the specified directory. If
+    /// the model file already exists, it will not be re-downloaded. If the existing
+    /// file's checksum does not match, the model will be downloaded and the existing
+    /// file will be replaced.
     ///
-    /// The manifest file is not cached and will always be downloaded on every call
-    /// to ensure the latest model versions are always used.
+    /// The artifact manifest is cached in `download_dir` and shared by all models.
+    /// It is refetched when it expires, or when a cached entry turns out to be
+    /// stale.
     ///
     /// Available models can be browsed at [artifacts.ai-coustics.io](https://artifacts.ai-coustics.io/).
     ///
@@ -74,14 +83,14 @@ impl Model {
     ///     The full path to the model file.
     ///
     /// Raises:
-    ///     RuntimeError: If the operation fails.
+    ///     ModelDownloadError: If the model download fails.
     ///
     /// Example:
     ///     >>> # Find model IDs at <https://artifacts.ai-coustics.io>
     ///     >>> path = Model.download("rook-ms-l-16khz", "/tmp/models")
     ///     >>>
     ///     >>> # Or using pathlib.Path
-    ///     >>> path = Model.download("rook-ms-l-16khz", Path(tempfile.gettempdir()) / "models"))
+    ///     >>> path = Model.download("rook-ms-l-16khz", Path(tempfile.gettempdir()) / "models")
     ///     >>>
     ///     >>> model = Model.from_file(path)
     #[staticmethod]
@@ -95,14 +104,15 @@ impl Model {
     /// The network I/O runs on a background blocking task and does not block the caller's
     /// event loop.
     ///
-    /// This method fetches the model manifest, verifies that the requested model
-    /// exists in a version compatible with this library, and downloads the model
-    /// file to the specified directory. If the model file already exists, it will not
-    /// be re-downloaded. If the existing file's checksum does not match, the model will
-    /// be downloaded and the existing file will be replaced.
+    /// This method verifies that the requested model exists in a version compatible
+    /// with this library, and downloads the model file to the specified directory. If
+    /// the model file already exists, it will not be re-downloaded. If the existing
+    /// file's checksum does not match, the model will be downloaded and the existing
+    /// file will be replaced.
     ///
-    /// The manifest file is not cached and will always be downloaded on every call
-    /// to ensure the latest model versions are always used.
+    /// The artifact manifest is cached in `download_dir` and shared by all models.
+    /// It is refetched when it expires, or when a cached entry turns out to be
+    /// stale.
     ///
     /// Available models can be browsed at [artifacts.ai-coustics.io](https://artifacts.ai-coustics.io/).
     ///
@@ -114,14 +124,15 @@ impl Model {
     ///     The full path to the model file.
     ///
     /// Raises:
-    ///     RuntimeError: If the operation fails.
+    ///     ModelDownloadError: If the model download fails.
+    ///     RuntimeError: If no event loop is running or the background download task fails to complete.
     ///
     /// Example:
     ///     >>> # Find model IDs at <https://artifacts.ai-coustics.io>
     ///     >>> path = await Model.download_async("rook-ms-l-16khz", "/tmp/models")
     ///     >>>
     ///     >>> # Or using pathlib.Path
-    ///     >>> path = await Model.download_async("rook-ms-l-16khz", Path(tempfile.gettempdir()) / "models"))
+    ///     >>> path = await Model.download_async("rook-ms-l-16khz", Path(tempfile.gettempdir()) / "models")
     ///     >>>
     ///     >>> model = Model.from_file(path)
     #[staticmethod]
@@ -170,7 +181,7 @@ impl Model {
     ///
     /// Sample rate and optimal block size relationship:
     ///     When using a different sample rate than the model's native rate, the optimal block
-    ///     size (returned by get_optimal_block_size) changes. The processor's output delay remains
+    ///     size (returned by get_optimal_block_size) changes. The enhancer's output delay remains
     ///     constant as long as you use the optimal block size for that rate.
     ///
     /// Recommendation:

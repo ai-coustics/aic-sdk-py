@@ -3,12 +3,16 @@ use pyo3::prelude::*;
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 
 // Macro to define simple exception types with just a message field.
-// Accepts leading doc-comment attributes so each variant can carry its own docstring.
+// Accepts leading doc-comment attributes so each variant can carry its own docstring,
+// and optionally the Python module, which defaults to `aic_sdk`.
 macro_rules! define_exception {
     ($(#[$meta:meta])* $name:ident) => {
+        define_exception!($(#[$meta])* $name in "aic_sdk");
+    };
+    ($(#[$meta:meta])* $name:ident in $module:literal) => {
         $(#[$meta])*
         #[gen_stub_pyclass]
-        #[pyclass(module = "aic_sdk", extends=PyException)]
+        #[pyclass(module = $module, extends=PyException)]
         pub struct $name {
             #[pyo3(get)]
             pub message: String,
@@ -32,7 +36,7 @@ define_exception!(
     ParameterOutOfRangeError
 );
 define_exception!(
-    /// Handle must be initialized before this operation. Call `Processor.initialize`, `Vad.initialize`, or `Collector.initialize` first.
+    /// Handle must be initialized before calling this operation.
     NotInitializedError
 );
 define_exception!(
@@ -40,7 +44,7 @@ define_exception!(
     AudioConfigUnsupportedError
 );
 define_exception!(
-    /// Audio configuration differs from the one provided during initialization.
+    /// Audio block configuration differs from the one provided during initialization.
     AudioConfigMismatchError
 );
 define_exception!(
@@ -48,8 +52,28 @@ define_exception!(
     ProcessingNotAllowedError
 );
 define_exception!(
-    /// Internal error occurred. Contact support.
+    /// An internal SDK error occurred. This is a bug.
+    /// Consider reporting the error to the ai-coustics team.
     InternalError
+);
+define_exception!(
+    /// The `BatchEnhancer` already has `max_streams` streams.
+    /// A stream must be closed to make room for another.
+    TooManyStreamsError in "aic_sdk.experimental"
+);
+define_exception!(
+    /// The requested processing backend is not available in this build of the
+    /// SDK.
+    BackendUnsupportedError in "aic_sdk.experimental"
+);
+define_exception!(
+    /// The GPU is unavailable: no GPU is visible, no usable driver, or cuBLAS
+    /// or cuDNN is missing or too old.
+    DeviceUnavailableError in "aic_sdk.experimental"
+);
+define_exception!(
+    /// The GPU ran out of memory.
+    DeviceOutOfMemoryError in "aic_sdk.experimental"
 );
 define_exception!(
     /// The requested parameter is read-only for this model type and cannot be modified.
@@ -79,7 +103,7 @@ define_exception!(
     ModelVersionUnsupportedError
 );
 define_exception!(
-    /// The model type is not supported by this operation.
+    /// The model type is not supported by the requested API.
     ModelTypeUnsupportedError
 );
 define_exception!(
@@ -143,74 +167,46 @@ impl UnknownError {
     }
 }
 
-/// Convert AicError to appropriate Python exception
-pub fn to_py_err(err: aic_sdk::AicError) -> PyErr {
-    Python::attach(|py| {
-        let err_msg = err.to_string();
+/// Converts an SDK error lazily, without attaching to Python.
+pub fn to_py_err(err: aic_sdk::Error) -> PyErr {
+    let err_msg = err.to_string();
 
-        match err {
-            aic_sdk::AicError::ParameterOutOfRange => PyErr::new::<ParameterOutOfRangeError, _>(
-                err_msg.into_pyobject(py).unwrap().unbind(),
-            ),
-            aic_sdk::AicError::NotInitialized => {
-                PyErr::new::<NotInitializedError, _>(err_msg.into_pyobject(py).unwrap().unbind())
-            }
-            aic_sdk::AicError::AudioConfigUnsupported => {
-                PyErr::new::<AudioConfigUnsupportedError, _>(
-                    err_msg.into_pyobject(py).unwrap().unbind(),
-                )
-            }
-            aic_sdk::AicError::AudioConfigMismatch => PyErr::new::<AudioConfigMismatchError, _>(
-                err_msg.into_pyobject(py).unwrap().unbind(),
-            ),
-            aic_sdk::AicError::ProcessingNotAllowed => PyErr::new::<ProcessingNotAllowedError, _>(
-                err_msg.into_pyobject(py).unwrap().unbind(),
-            ),
-            aic_sdk::AicError::Internal => {
-                PyErr::new::<InternalError, _>(err_msg.into_pyobject(py).unwrap().unbind())
-            }
-            aic_sdk::AicError::LicenseFormatInvalid => PyErr::new::<LicenseFormatInvalidError, _>(
-                err_msg.into_pyobject(py).unwrap().unbind(),
-            ),
-            aic_sdk::AicError::LicenseVersionUnsupported => {
-                PyErr::new::<LicenseVersionUnsupportedError, _>(
-                    err_msg.into_pyobject(py).unwrap().unbind(),
-                )
-            }
-            aic_sdk::AicError::LicenseExpired => {
-                PyErr::new::<LicenseExpiredError, _>(err_msg.into_pyobject(py).unwrap().unbind())
-            }
-            aic_sdk::AicError::ModelInvalid => {
-                PyErr::new::<ModelInvalidError, _>(err_msg.into_pyobject(py).unwrap().unbind())
-            }
-            aic_sdk::AicError::ModelVersionUnsupported => {
-                PyErr::new::<ModelVersionUnsupportedError, _>(
-                    err_msg.into_pyobject(py).unwrap().unbind(),
-                )
-            }
-            aic_sdk::AicError::ModelTypeUnsupported => PyErr::new::<ModelTypeUnsupportedError, _>(
-                err_msg.into_pyobject(py).unwrap().unbind(),
-            ),
-            aic_sdk::AicError::FilePathInvalid => {
-                PyErr::new::<FilePathInvalidError, _>(err_msg.into_pyobject(py).unwrap().unbind())
-            }
-            aic_sdk::AicError::FileSystemError => {
-                PyErr::new::<FileSystemError, _>(err_msg.into_pyobject(py).unwrap().unbind())
-            }
-            aic_sdk::AicError::ModelDataUnaligned => PyErr::new::<ModelDataUnalignedError, _>(
-                err_msg.into_pyobject(py).unwrap().unbind(),
-            ),
-            aic_sdk::AicError::ModelDownload(details) => {
-                let tuple = (err_msg, details).into_pyobject(py).unwrap().unbind();
-                PyErr::new::<ModelDownloadError, _>(tuple)
-            }
-            aic_sdk::AicError::TokenUpdateUnsupported => {
-                PyErr::new::<TokenUnsupportedError, _>(err_msg.into_pyobject(py).unwrap().unbind())
-            }
-            aic_sdk::AicError::Unknown(code) => {
-                let tuple = (err_msg, code as i32).into_pyobject(py).unwrap().unbind();
-                PyErr::new::<UnknownError, _>(tuple)
-            }
+    match err {
+        aic_sdk::Error::ParameterOutOfRange => PyErr::new::<ParameterOutOfRangeError, _>(err_msg),
+        aic_sdk::Error::NotInitialized => PyErr::new::<NotInitializedError, _>(err_msg),
+        aic_sdk::Error::AudioConfigUnsupported => {
+            PyErr::new::<AudioConfigUnsupportedError, _>(err_msg)
         }
-    })
+        aic_sdk::Error::AudioConfigMismatch => PyErr::new::<AudioConfigMismatchError, _>(err_msg),
+        aic_sdk::Error::ProcessingNotAllowed => PyErr::new::<ProcessingNotAllowedError, _>(err_msg),
+        aic_sdk::Error::Internal => PyErr::new::<InternalError, _>(err_msg),
+        aic_sdk::Error::LicenseFormatInvalid => PyErr::new::<LicenseFormatInvalidError, _>(err_msg),
+        aic_sdk::Error::LicenseVersionUnsupported => {
+            PyErr::new::<LicenseVersionUnsupportedError, _>(err_msg)
+        }
+        aic_sdk::Error::LicenseExpired => PyErr::new::<LicenseExpiredError, _>(err_msg),
+        aic_sdk::Error::ModelInvalid => PyErr::new::<ModelInvalidError, _>(err_msg),
+        aic_sdk::Error::ModelVersionUnsupported => {
+            PyErr::new::<ModelVersionUnsupportedError, _>(err_msg)
+        }
+        aic_sdk::Error::ModelTypeUnsupported => PyErr::new::<ModelTypeUnsupportedError, _>(err_msg),
+        aic_sdk::Error::FilePathInvalid => PyErr::new::<FilePathInvalidError, _>(err_msg),
+        aic_sdk::Error::FileSystemError => PyErr::new::<FileSystemError, _>(err_msg),
+        aic_sdk::Error::ModelDataUnaligned => PyErr::new::<ModelDataUnalignedError, _>(err_msg),
+        aic_sdk::Error::ModelDownload(details) => {
+            PyErr::new::<ModelDownloadError, _>((err_msg, details))
+        }
+        aic_sdk::Error::TooManyStreams => PyErr::new::<TooManyStreamsError, _>(err_msg),
+        aic_sdk::Error::BackendUnsupported => PyErr::new::<BackendUnsupportedError, _>(err_msg),
+        aic_sdk::Error::DeviceUnavailable => PyErr::new::<DeviceUnavailableError, _>(err_msg),
+        aic_sdk::Error::DeviceOutOfMemory => PyErr::new::<DeviceOutOfMemoryError, _>(err_msg),
+        // A blocking `BatchEnhancerStream.process` always receives its block once
+        // it completed, so a block is never left outstanding or received early,
+        // and never received without a submission.
+        aic_sdk::Error::InvalidOperation | aic_sdk::Error::NotReady => {
+            PyErr::new::<InternalError, _>(err_msg)
+        }
+        aic_sdk::Error::TokenUpdateUnsupported => PyErr::new::<TokenUnsupportedError, _>(err_msg),
+        aic_sdk::Error::Unknown(code) => PyErr::new::<UnknownError, _>((err_msg, code as i32)),
+    }
 }

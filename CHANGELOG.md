@@ -4,6 +4,70 @@ All notable changes to this project will be documented in this file.
 
 The format is inspired by Keep a Changelog, and this project adheres to semantic versioning for the Python package. The native SDK binaries are versioned independently.
 
+## 4.0.0
+
+Update to core library version 0.27.0.
+
+### Breaking Changes
+
+#### Processor renamed to enhancer
+
+Every class named "processor" is now named "enhancer", and `ProcessorConfig` is now `AudioConfig`.
+Methods and behavior are unchanged. The old names are no longer available.
+
+##### What changed
+
+| Before (3.4.0) | Now |
+| --- | --- |
+| `Processor` | `Enhancer` |
+| `ProcessorContext` | `EnhancerContext` |
+| `ProcessorParameter` | `EnhancerParameter` |
+| `ProcessorConfig` | `AudioConfig` |
+| `ProcessorAsync`, `VadAsync` | Removed, see below |
+
+`AudioConfig.optimal(model)` returns the model's recommended settings for enhancement, VAD, or
+audio analysis.
+
+##### Before
+
+```python
+config = aic.ProcessorConfig.optimal(model)
+processor = aic.Processor(model, license_key, config)
+processor.get_context().set_parameter(aic.ProcessorParameter.EnhancementLevel, 0.8)
+enhanced = processor.process(audio_block)
+```
+
+##### After
+
+```python
+config = aic.AudioConfig.optimal(model)
+enhancer = aic.Enhancer(model, license_key, config)
+enhancer.get_context().set_parameter(aic.EnhancerParameter.EnhancementLevel, 0.8)
+enhanced = enhancer.process(audio_block)
+```
+
+#### Async wrappers removed
+
+`ProcessorAsync` and `VadAsync` have been removed. Use `asyncio.to_thread()` or your own thread
+pool with the synchronous `Enhancer` and `Vad` methods.
+
+### New Features
+
+The following APIs are experimental. They live in `aic_sdk.experimental` and may change or be removed.
+
+- `BatchEnhancer` and `BatchEnhancerStream` batch audio from multiple streams through a shared
+  enhancement model. `Backend.Cpu` runs the model on the CPU. `Backend.Cuda` runs it on an NVIDIA
+  GPU and is available on glibc-based Linux only; elsewhere creating the enhancer raises
+  `BackendUnsupportedError`. Install `aic-sdk[cuda]` to get the CUDA dependencies; the GPU needs
+  a CUDA 13.0 or newer driver (R580+). `BatchEnhancerStream.process()` blocks until the model has
+  run on the block; `BatchEnhancerStream.process_async()` returns an `asyncio` future instead.
+- `HandoverDetector` predicts conversational turn handovers from streaming audio.
+
+### Bug Fixes
+
+- Fixed a race where `Analyzer.reset()` could be missed if the paired `Collector`
+  was still handling a previous reset.
+
 ## 3.4.0 - 2026-11-05
 
 Update to core library version 0.26.0.

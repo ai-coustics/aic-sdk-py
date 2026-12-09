@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+from conftest import model_path
 
 import aic_sdk as aic
 
@@ -43,7 +44,7 @@ def test_analyzer_pair_requires_valid_license_key(analysis_model, license_key):
 def test_collector_buffer_and_analyzer_returns_scores(analysis_model, license_key):
     collector, analyzer = make_pair_or_skip(analysis_model, license_key)
 
-    config = aic.ProcessorConfig.optimal(analysis_model)
+    config = aic.AudioConfig.optimal(analysis_model)
     collector.initialize(config)
 
     audio = np.zeros(config.block_size, dtype=np.float32)
@@ -63,7 +64,7 @@ def test_collector_buffer_accepts_reversed_view(analysis_model, license_key):
     """
     collector, analyzer = make_pair_or_skip(analysis_model, license_key)
 
-    config = aic.ProcessorConfig.optimal(analysis_model)
+    config = aic.AudioConfig.optimal(analysis_model)
     collector.initialize(config)
 
     audio = np.arange(config.block_size, dtype=np.float32)[::-1]
@@ -79,7 +80,7 @@ def test_collector_buffer_accepts_reversed_view(analysis_model, license_key):
 def test_analyzer_reset_keeps_collector_initialized(analysis_model, license_key):
     collector, analyzer = make_pair_or_skip(analysis_model, license_key)
 
-    config = aic.ProcessorConfig.optimal(analysis_model)
+    config = aic.AudioConfig.optimal(analysis_model)
     collector.initialize(config)
 
     analyzer.reset()
@@ -96,9 +97,9 @@ def test_analyzer_pair_keeps_model_alive_after_model_drop(license_key):
     # Create the model locally so the returned pair holds the only remaining reference once we
     # drop ours. The collector/analyzer must keep the native model state alive; otherwise the
     # analyze_buffered() below would use freed memory.
-    model = aic.Model.from_file(aic.Model.download("tyto-1.2-l-16khz", "./models"))
+    model = aic.Model.from_file(model_path("tyto-1.2-l-16khz"))
     collector, analyzer = make_pair_or_skip(model, license_key)
-    config = aic.ProcessorConfig.optimal(model)
+    config = aic.AudioConfig.optimal(model)
 
     del model
     gc.collect()

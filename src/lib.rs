@@ -1,21 +1,32 @@
-use std::sync::atomic::{AtomicPtr, Ordering};
+// NOTE: Doc comments on Python-facing items are Google-style Python docstrings.
+// rustdoc reads the indented bodies of their sections as Rust code blocks,
+// which do not parse.
+#![allow(rustdoc::invalid_rust_codeblocks)]
+
+use std::mem::ManuallyDrop;
+use std::ops::{Deref, DerefMut};
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::time::Duration;
 
 use pyo3::prelude::*;
-use pyo3_stub_gen::define_stub_info_gatherer;
 use pyo3_stub_gen::derive::gen_stub_pyfunction;
 use tokio::runtime::Runtime;
 
 mod analyzer;
+mod audio_config;
 mod energy_vad;
+mod enhancer;
 mod error;
+mod experimental;
 mod file_analyzer;
 mod model;
 mod otel_config;
-mod processor;
-mod processor_async;
 mod vad;
-mod vad_async;
+
+unsafe extern "C" {
+    /// Identifies the caller to the SDK. Exported by libaic but not declared in its header.
+    safe fn aic_set_sdk_wrapper_id(id: u32);
+}
 
 // Re-export the to_py_err function for use in other modules
 pub(crate) use error::to_py_err;
@@ -50,11 +61,7 @@ fn get_compatible_model_version() -> u32 {
 // Internal integration hook: available at runtime but intentionally omitted from public stubs.
 #[pyfunction]
 fn set_sdk_id(id: u32) {
-    // SAFETY:
-    // - This function has no safety requirements.
-    unsafe {
-        aic_sdk::set_sdk_id(id);
-    }
+    aic_set_sdk_wrapper_id(id);
 }
 
 /// Owns the Tokio runtime so it can be shut down at interpreter exit.
@@ -63,6 +70,50 @@ fn set_sdk_id(id: u32) {
 /// boxed and leaked into this pointer during module initialization. The pointer
 /// is reclaimed exactly once by [`shutdown_runtime`].
 static RUNTIME_PTR: AtomicPtr<Runtime> = AtomicPtr::new(std::ptr::null_mut());
+
+/// Set when the interpreter starts shutting down, at the start of [`shutdown_runtime`].
+static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+
+/// Whether the interpreter is shutting down. From then on, objects must not
+/// wake threads that wait in native code: a daemon
+/// thread that resumes while the interpreter finalizes can crash it.
+pub(crate) fn shutting_down() -> bool {
+    SHUTTING_DOWN.load(Ordering::Acquire)
+}
+
+/// A value that is leaked instead of dropped while the interpreter shuts down,
+/// for values whose drop wakes threads that wait in native code. The process
+/// exits right after.
+pub(crate) struct LeakOnShutdown<T>(ManuallyDrop<T>);
+
+impl<T> LeakOnShutdown<T> {
+    pub(crate) fn new(value: T) -> Self {
+        Self(ManuallyDrop::new(value))
+    }
+}
+
+impl<T> Deref for LeakOnShutdown<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T> DerefMut for LeakOnShutdown<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.0
+    }
+}
+
+impl<T> Drop for LeakOnShutdown<T> {
+    fn drop(&mut self) {
+        if !shutting_down() {
+            // SAFETY: Dropped once, here, and not used afterwards.
+            unsafe { ManuallyDrop::drop(&mut self.0) };
+        }
+    }
+}
 
 /// Shuts down the Tokio runtime, joining all of its worker and blocking threads.
 ///
@@ -81,6 +132,12 @@ static RUNTIME_PTR: AtomicPtr<Runtime> = AtomicPtr::new(std::ptr::null_mut());
 /// thread touches Python after this function returns.
 #[pyfunction]
 fn shutdown_runtime(py: Python<'_>) {
+    SHUTTING_DOWN.store(true, Ordering::Release);
+
+    // The notifier thread touches Python too, so it must be joined before
+    // finalization as well.
+    experimental::stop_notifier(py);
+
     let ptr = RUNTIME_PTR.swap(std::ptr::null_mut(), Ordering::AcqRel);
     if ptr.is_null() {
         return;
@@ -99,8 +156,10 @@ fn shutdown_runtime(py: Python<'_>) {
     });
 }
 
+/// The native extension. The `aic_sdk` package re-exports its public API, and
+/// the classes report `aic_sdk` as their module.
 #[pymodule]
-#[pyo3(name = "aic_sdk")]
+#[pyo3(name = "_core")]
 fn aic_sdk_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let num_runtime_threads = std::env::var("AIC_NUM_RUNTIME_THREADS")
         .ok()
@@ -145,16 +204,14 @@ fn aic_sdk_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(analyzer::analyzer_pair, m)?)?;
     m.add_class::<model::Model>()?;
     m.add_class::<otel_config::OtelConfig>()?;
-    m.add_class::<processor::ProcessorContext>()?;
-    m.add_class::<processor::ProcessorConfig>()?;
-    m.add_class::<processor::ProcessorParameter>()?;
-    m.add_class::<processor::Processor>()?;
-    m.add_class::<processor_async::ProcessorAsync>()?;
+    m.add_class::<enhancer::EnhancerContext>()?;
+    m.add_class::<audio_config::AudioConfig>()?;
+    m.add_class::<enhancer::EnhancerParameter>()?;
+    m.add_class::<enhancer::Enhancer>()?;
     m.add_class::<energy_vad::EnergyVadContext>()?;
     m.add_class::<vad::VadParameter>()?;
     m.add_class::<vad::VadContext>()?;
     m.add_class::<vad::Vad>()?;
-    m.add_class::<vad_async::VadAsync>()?;
     m.add_class::<analyzer::AnalysisResult>()?;
     m.add_class::<analyzer::Collector>()?;
     m.add_class::<analyzer::Analyzer>()?;
@@ -181,7 +238,24 @@ fn aic_sdk_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<error::TokenUnsupportedError>()?;
     m.add_class::<error::UnknownError>()?;
 
+    experimental::register(m)?;
+
     Ok(())
 }
 
-define_stub_info_gatherer!(stub_info);
+/// Gathers the information to generate the stub files.
+///
+/// The classes are declared in the `aic_sdk` package and its subpackages, while
+/// the native module is `aic_sdk._core`. pyo3-stub-gen would take the module name
+/// from `module-name` in `pyproject.toml` and reject classes outside of it, so
+/// it is given the package name instead. It writes the stubs next to the
+/// package's `__init__.py` files in `python/`.
+pub fn stub_info() -> pyo3_stub_gen::Result<pyo3_stub_gen::StubInfo> {
+    let manifest_dir: &std::path::Path = env!("CARGO_MANIFEST_DIR").as_ref();
+    pyo3_stub_gen::StubInfo::from_project_root(
+        "aic_sdk".to_string(),
+        manifest_dir.join("python"),
+        true,
+        pyo3_stub_gen::StubGenConfig::default(),
+    )
+}
