@@ -11,6 +11,8 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 [[package]]
 name = "aic-model-downloader"
 version = "0.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27cc42d9f6c0255c28b28ef2ff50efb7e7c586f9f5b1267788378e86b20b9286"
 dependencies = [
  "serde",
  "serde_json",
@@ -23,6 +25,8 @@ dependencies = [
 [[package]]
 name = "aic-sdk"
 version = "0.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "11b9bae7308e1eb51c9347f01f9fe1f5be0c3b057afc2678d5254accd2d23113"
 dependencies = [
  "aic-model-downloader",
  "aic-sdk-sys",
@@ -33,7 +37,7 @@ dependencies = [
 
 [[package]]
 name = "aic-sdk-py"
-version = "4.0.0-rc.1"
+version = "4.0.0"
 dependencies = [
  "aic-sdk",
  "numpy",
@@ -46,6 +50,8 @@ dependencies = [
 [[package]]
 name = "aic-sdk-sys"
 version = "0.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ffb10a4aadf62dd19783e68e06df4638c1439a0b3b7e34da9b00046a4224cf16"
 dependencies = [
  "flate2",
  "quote",
@@ -241,7 +247,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -919,7 +925,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -5,7 +5,7 @@ members = ["stub-gen"]
 edition = "2024"
 name = "aic-sdk-py"
 rust-version = "1.100"
-version = "4.0.0-rc.1"
+version = "4.0.0"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
