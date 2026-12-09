@@ -30,5 +30,11 @@ jobs:
           uv sync --group dev
           uvx maturin develop
 
-      - name: Run tests
+      - name: Run Rust tests
+        run: |
+          # The test executable embeds the Python interpreter selected by uv.
+          python_lib_dir=$(uv run python -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))')
+          LD_LIBRARY_PATH="$python_lib_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" uv run cargo test --locked --lib
+
+      - name: Run Python tests
         run: uv run pytest
