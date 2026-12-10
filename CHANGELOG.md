@@ -51,6 +51,12 @@ enhanced = enhancer.process(audio_block)
 `ProcessorAsync` and `VadAsync` have been removed. Use `asyncio.to_thread()` or your own thread
 pool with the synchronous `Enhancer` and `Vad` methods.
 
+#### New model file version
+
+This release requires model file version 9.
+Re-download your models so the SDK does not reject them with `ModelVersionUnsupportedError`.
+See the [compatibility matrix](https://docs.ai-coustics.com/reference/sdk/compatibility-matrix).
+
 ### New Features
 
 The following APIs are experimental. They live in `aic_sdk.experimental` and may change or be removed.
