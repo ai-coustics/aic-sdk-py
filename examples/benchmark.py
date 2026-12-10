@@ -36,20 +36,20 @@ async def session_worker(
     session_id: int,
     model: aic.Model,
     license_key: str,
-    config: aic.ProcessorConfig,
+    config: aic.AudioConfig,
     period_seconds: float,
     safety_margin_seconds: float,
     stop_event: asyncio.Event,
     report_queue: "asyncio.Queue[SessionReport]",
 ) -> None:
     try:
-        processor = aic.ProcessorAsync(model, license_key, config)
+        enhancer = aic.Enhancer(model, license_key, config)
     except Exception as exc:  # noqa: BLE001 - surface init errors from SDK
         await report_queue.put(
             SessionReport(
                 session_id=session_id,
                 max_execution_seconds=0.0,
-                error=f"processor init failed: {exc}",
+                error=f"enhancer init failed: {exc}",
             )
         )
         return
@@ -64,7 +64,7 @@ async def session_worker(
         # Process the audio block
         start = time.monotonic()
         try:
-            await processor.process_async(audio_block)
+            await asyncio.to_thread(enhancer.process, audio_block)
         except Exception as exc:  # noqa: BLE001 - propagate SDK error
             error = f"process error: {exc}"
             break
@@ -102,7 +102,7 @@ async def main() -> None:
     model = aic.Model.from_file(model_path)
     print(f"Model loaded from {model_path}\n")
 
-    config = aic.ProcessorConfig.optimal(model)
+    config = aic.AudioConfig.optimal(model)
     period_seconds = config.block_size / config.sample_rate
     safety_margin_seconds = period_seconds * SAFETY_MARGIN
 
@@ -112,8 +112,10 @@ async def main() -> None:
     print(f"Period: {period_seconds * 1000:.0f} ms")
     print(f"Safety margin: {safety_margin_seconds * 1000:.0f} ms\n")
 
-    _warmup = aic.ProcessorAsync(model, license_key, config)
-    await _warmup.process_async(np.zeros(config.block_size, dtype=np.float32))
+    _warmup = aic.Enhancer(model, license_key, config)
+    await asyncio.to_thread(
+        _warmup.process, np.zeros(config.block_size, dtype=np.float32)
+    )
 
     print(
         f"Starting benchmark: spawning a simulated audio session every {SPAWN_INTERVAL_SECONDS} second(s) until a deadline is missed...\n"

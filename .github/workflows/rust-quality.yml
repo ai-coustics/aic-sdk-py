@@ -112,4 +112,7 @@ jobs:
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
       - run: make stubs
-      - run: git diff --exit-code aic_sdk.pyi
+      # Also fails on new stub files that are not committed yet.
+      - run: |
+          git diff --exit-code python/aic_sdk
+          test -z "$(git status --porcelain python/aic_sdk)"

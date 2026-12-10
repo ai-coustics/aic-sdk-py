@@ -8,7 +8,7 @@ import aic_sdk as aic
 
 def create_initialized_vad(vad_model, license_key):
     vad = create_vad_or_skip(vad_model, license_key)
-    config = aic.ProcessorConfig.optimal(vad_model)
+    config = aic.AudioConfig.optimal(vad_model)
     vad.initialize(config)
     return vad, config
 
@@ -18,9 +18,9 @@ def test_vad_rejects_enhancement_model(model, license_key):
         aic.Vad(model, license_key)
 
 
-def test_processor_rejects_vad_model(vad_model, license_key):
+def test_enhancer_rejects_vad_model(vad_model, license_key):
     with pytest.raises(aic.ModelTypeUnsupportedError):
-        aic.Processor(vad_model, license_key)
+        aic.Enhancer(vad_model, license_key)
 
 
 def test_vad_context_returns_vad_context(vad_model, license_key):
@@ -132,7 +132,7 @@ def test_vad_context_reset_clears_published_prediction(
     """
     vad = create_vad_or_skip(vad_model, license_key)
     audio, sample_rate = load_wav_pcm(test_audio_path)
-    config = aic.ProcessorConfig.optimal(vad_model, sample_rate=sample_rate)
+    config = aic.AudioConfig.optimal(vad_model, sample_rate=sample_rate)
     vad.initialize(config)
     context = vad.get_context()
 
@@ -173,9 +173,7 @@ def test_vad_variable_block_size_enabled_accepts_smaller_block(vad_model, licens
     vad = create_vad_or_skip(vad_model, license_key)
     sample_rate = vad_model.get_optimal_sample_rate()
     block_size = vad_model.get_optimal_block_size(sample_rate)
-    vad.initialize(
-        aic.ProcessorConfig(sample_rate, block_size, variable_block_size=True)
-    )
+    vad.initialize(aic.AudioConfig(sample_rate, block_size, variable_block_size=True))
 
     assert vad.process(np.zeros(block_size // 2, dtype=np.float32)) is None
 
@@ -184,9 +182,7 @@ def test_vad_variable_block_size_disabled_rejects_smaller_block(vad_model, licen
     vad = create_vad_or_skip(vad_model, license_key)
     sample_rate = vad_model.get_optimal_sample_rate()
     block_size = vad_model.get_optimal_block_size(sample_rate)
-    vad.initialize(
-        aic.ProcessorConfig(sample_rate, block_size, variable_block_size=False)
-    )
+    vad.initialize(aic.AudioConfig(sample_rate, block_size, variable_block_size=False))
 
     with pytest.raises(aic.AudioConfigMismatchError):
         vad.process(np.zeros(block_size // 2, dtype=np.float32))
@@ -194,7 +190,7 @@ def test_vad_variable_block_size_disabled_rejects_smaller_block(vad_model, licen
 
 def test_vad_accepts_otel_config(vad_model, license_key):
     """An explicit OtelConfig overrides the environment default and stays functional."""
-    config = aic.ProcessorConfig.optimal(vad_model)
+    config = aic.AudioConfig.optimal(vad_model)
     otel_config = aic.OtelConfig(enable=False, session_id="vad-test-session")
     vad = aic.Vad(vad_model, license_key, config, otel_config)
     context = vad.get_context()

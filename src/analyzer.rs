@@ -1,8 +1,8 @@
 use pyo3::prelude::*;
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pyfunction, gen_stub_pymethods};
 
+use crate::audio_config::AudioConfig;
 use crate::model::Model;
-use crate::processor::ProcessorConfig;
 use crate::to_py_err;
 
 /// The result of analyzing an audio signal with an Analyzer.
@@ -30,7 +30,7 @@ pub struct AnalysisResult {
     ///
     /// Range: 0.0 to 1.0
     pub speaker_loudness: f32,
-    /// Measure of interference from additional speakers present in audio.
+    /// Measure of interfering speech from sources other than the main speaker.
     /// Lower indicates less problematic audio.
     ///
     /// Range: 0.0 to 1.0
@@ -88,16 +88,19 @@ impl From<aic_sdk::AnalysisResult> for AnalysisResult {
 
 /// Creates a Collector/Analyzer pair for non-real-time analysis.
 ///
-/// The collector is designed to be placed in the audio thread, buffering audio chunks for
-/// later analysis. The analyzer is designed to be run separately, since analysis models are
-/// computationally expensive and cannot run in the audio thread. The analyzer has access to
-/// the audio buffered by the collector and can access it safely across threads.
+/// The collector buffers audio chunks for later analysis. The analyzer is designed to be
+/// run separately, since analysis models are computationally expensive and cannot run in
+/// the audio thread. The analyzer has access to the audio buffered by the collector and
+/// can access it safely across threads.
+///
+/// Python calls may allocate memory or wait for the GIL and are not guaranteed to be
+/// real-time safe.
 ///
 /// The collector retains a span of audio determined by the analysis model. As more samples
 /// get collected, old audio is discarded.
 ///
 /// Args:
-///     model: The loaded model instance
+///     model: The loaded analysis model.
 ///     license_key: License key for the ai-coustics SDK
 ///         (generate your key at <https://developers.ai-coustics.com/>)
 ///
@@ -105,12 +108,14 @@ impl From<aic_sdk::AnalysisResult> for AnalysisResult {
 ///     A tuple of (Collector, Analyzer).
 ///
 /// Raises:
-///     LicenseFormatInvalidError: If the license key string contains null bytes.
-///     RuntimeError: If the pair cannot be created.
+///     LicenseFormatInvalidError: If the license key format is incorrect.
+///     LicenseVersionUnsupportedError: If the license version is not compatible with the SDK version.
+///     LicenseExpiredError: If the license key has expired.
+///     ModelTypeUnsupportedError: If the model is not an analysis model.
 ///
 /// Example:
 ///     >>> collector, analyzer = aic.analyzer_pair(model, license_key)
-///     >>> config = aic.ProcessorConfig.optimal(model)
+///     >>> config = aic.AudioConfig.optimal(model)
 ///     >>> collector.initialize(config)
 #[gen_stub_pyfunction(module = "aic_sdk")]
 #[pyfunction]
@@ -121,11 +126,7 @@ pub fn analyzer_pair(
     // Identify as the Python wrapper before any SDK object is created. Must stay first: the
     // `aic_sdk::analyzer_pair` call below sets the Rust wrapper id; the SDK keeps the first id it
     // is given, so this one wins.
-    //
-    // SAFETY: This function has no safety requirements.
-    unsafe {
-        aic_sdk::set_sdk_id(3);
-    }
+    crate::aic_set_sdk_wrapper_id(3);
 
     let (collector, analyzer) =
         aic_sdk::analyzer_pair(&model.borrow().inner, license_key).map_err(to_py_err)?;
@@ -135,8 +136,9 @@ pub fn analyzer_pair(
 
 /// Buffers audio for later analysis.
 ///
-/// The collector is designed to be placed in the audio thread, buffering audio chunks for the
-/// Analyzer to analyze later.
+/// The collector buffers audio chunks for the Analyzer to analyze later.
+/// Python calls may allocate memory or wait for the GIL and are not guaranteed to be
+/// real-time safe.
 ///
 /// Created via analyzer_pair().
 #[gen_stub_pyclass]
@@ -151,6 +153,12 @@ impl Collector {
     /// Configures the collector for specific audio settings.
     ///
     /// This function must be called before buffering any audio.
+    ///
+    /// If initialization fails, the collector is left uninitialized. A successful
+    /// initialization must be completed before buffering audio again.
+    ///
+    /// Successful reinitialization clears buffered audio and collected history.
+    ///
     /// Using the sample rate and block size returned by Model.get_optimal_sample_rate()
     /// and Model.get_optimal_block_size() avoids internal resampling and rebuffering.
     ///
@@ -158,23 +166,47 @@ impl Collector {
     ///     config: Audio buffering configuration
     ///
     /// Raises:
-    ///     ValueError: If the audio configuration is unsupported.
+    ///     AudioConfigUnsupportedError: If the audio configuration is unsupported.
     ///
     /// Warning:
     ///     Do not call from audio processing threads as this allocates memory.
     ///
     /// Example:
-    ///     >>> config = aic.ProcessorConfig.optimal(model)
+    ///     >>> config = aic.AudioConfig.optimal(model)
     ///     >>> collector.initialize(config)
-    fn initialize(&mut self, config: &ProcessorConfig) -> PyResult<()> {
+    fn initialize(&mut self, config: &AudioConfig) -> PyResult<()> {
         self.inner.initialize(&config.into()).map_err(to_py_err)
     }
 }
 
 // Separate impl block for numpy methods — numpy types don't implement PyStubType,
-// so this block is excluded from stub generation and kept manually in aic_sdk.pyi.
+// so its method stubs and matching docstrings are supplied by stub-gen/src/main.rs.
 #[pymethods]
 impl Collector {
+    /// Buffers audio for later analysis.
+    ///
+    /// The input must be a 1D NumPy array of mono float32 samples. Read-only and
+    /// strided arrays are supported.
+    ///
+    /// The input is left unchanged, and the method returns None. Contiguous arrays
+    /// are read directly; strided arrays require a contiguous copy.
+    ///
+    /// The GIL is released during buffering. Do not modify the input array from
+    /// another thread until this call returns.
+    ///
+    /// The block length must match `block_size` from initialization, or if
+    /// `variable_block_size` was enabled, must be less than or equal to `block_size`.
+    ///
+    /// Args:
+    ///     buffer: 1D NumPy array of mono float32 samples to be buffered.
+    ///
+    /// Raises:
+    ///     NotInitializedError: If the collector has not been initialized.
+    ///     AudioConfigMismatchError: If the buffer shape doesn't match the configured audio settings.
+    ///
+    /// Example:
+    ///     >>> audio = np.zeros(config.block_size, dtype=np.float32)
+    ///     >>> collector.buffer(audio)
     pub fn buffer<'py>(
         &mut self,
         buffer: numpy::PyReadonlyArray1<'py, f32>,
@@ -220,8 +252,8 @@ impl Analyzer {
     /// from previous audio content. This operates on both the analyzer and its collector. The
     /// collector stays initialized to the configured settings.
     ///
-    /// Thread Safety:
-    ///     Real-time safe. Can be called from audio processing threads.
+    /// Real-time Safety:
+    ///     The underlying SDK reset is real-time safe. The Python call has no real-time guarantee.
     ///
     /// Example:
     ///     >>> analyzer.reset()
@@ -250,30 +282,63 @@ impl Analyzer {
         Ok(result.into())
     }
 
-    /// Terminates the analyzer's telemetry session.
+    /// Terminates the telemetry session associated with this analyzer.
     ///
-    /// The analyzer cannot analyze more audio after this call. The session is also terminated
-    /// automatically when the analyzer is destroyed.
+    /// Once the request has been handled, the analyzer is no longer allowed to
+    /// analyze buffered audio.
+    ///
+    /// This method is meant to be used in lifecycle management events.
+    /// A telemetry session is automatically stopped when an analyzer is destroyed.
+    ///
+    /// Python's automatic memory management may delay object deallocation, for example
+    /// until the garbage collector runs. Use this method to terminate the session
+    /// explicitly without waiting for deallocation.
+    ///
+    /// This method blocks until the telemetry session is terminated, unless another
+    /// session is still alive. In that case, this method returns early and termination
+    /// happens asynchronously. The wait depends on all active SDK telemetry sessions,
+    /// including sessions belonging to other processor types.
+    ///
+    /// After termination, analysis cannot be restarted. Create a new analyzer to analyze audio again.
     ///
     /// Warning:
-    ///     This method may block and is not real-time safe.
+    ///     This method is not real-time safe. It may block until the session is terminated.
+    ///     Avoid calling it from audio threads.
     fn terminate_session(&mut self, py: Python<'_>) {
         py.detach(|| self.inner.terminate_session())
     }
 
-    /// Replaces the bearer token on the analyzer.
+    /// Replaces the bearer token on a running analyzer.
     ///
-    /// Use this when your license key is a JWT and needs to be refreshed before it expires.
-    /// Audio processing continues uninterrupted and the new token is used for all subsequent
-    /// authentication. Both the original key and the new token must be JWTs; otherwise a
-    /// `TokenUnsupportedError` is raised and the existing token stays in use.
+    /// Use this when your license key is a JWT and needs to be refreshed
+    /// before it expires. Calling this with a renewed token lets you stay authenticated
+    /// without tearing down and recreating the analyzer: the analyzer handle stays valid,
+    /// buffered audio remains available, and the new token is used for all
+    /// subsequent authentication against the ai-coustics backend.
+    ///
+    /// In-place updates are only supported when both the originally configured key and the
+    /// new token are JWTs. Other license types cannot be swapped in this way.
+    ///
+    /// On any error the call is a no-op: the previously active token stays in use and the
+    /// telemetry session is unaffected (no backoff, no interruption to processing).
+    ///
+    /// On success the swap is applied immediately and is **not** gated on backend
+    /// acceptance. The token is validated locally for format only; if the backend later
+    /// rejects it (e.g. expired or revoked), the SDK retries it under backoff rather than
+    /// rolling back to the prior token, and analysis calls may be rejected if no
+    /// accepted token arrives in time. Supplying a known-good token via this call
+    /// during that window recovers the session.
     ///
     /// Args:
     ///     token: The new JWT to install.
     ///
     /// Raises:
     ///     TokenUnsupportedError: If either the original or new token is not a JWT.
-    ///     LicenseFormatInvalidError: If the token string contains null bytes.
+    ///     LicenseFormatInvalidError: If the token could not be parsed, or contains null bytes.
+    ///
+    /// Warning:
+    ///     This method is not real-time safe. It locks a mutex and allocates memory.
+    ///     Avoid calling it from audio threads.
     ///
     /// Example:
     ///     >>> analyzer.update_bearer_token(renewed_jwt)

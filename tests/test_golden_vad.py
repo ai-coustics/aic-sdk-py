@@ -9,7 +9,7 @@ def test_vad_predictions_match_golden_reference(
 ):
     vad = create_vad_or_skip(vad_model, license_key)
     audio, sample_rate = load_wav_pcm(test_audio_path)
-    config = aic.ProcessorConfig.optimal(vad_model, sample_rate=sample_rate)
+    config = aic.AudioConfig.optimal(vad_model, sample_rate=sample_rate)
     vad.initialize(config)
     context = vad.get_context()
 

@@ -1,0 +1,2 @@
+# Finds aic_sdk in the mixed Python/Rust layout, for sorting imports.
+src = [".", "python"]

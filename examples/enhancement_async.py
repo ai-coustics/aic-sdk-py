@@ -40,16 +40,16 @@ async def main():
     print(f"  Model optimal block size: {model.get_optimal_block_size(48000)}")
 
     # Create optimal configuration
-    config = aic.ProcessorConfig.optimal(model)
+    config = aic.AudioConfig.optimal(model)
     print(f"\nOptimal configuration: {config}")
 
-    # Create and initialize async processor in one step
-    processor = aic.ProcessorAsync(model, license_key, config)
-    print(f"\nProcessor created and initialized: {config}")
+    # Create and initialize the enhancer
+    enhancer = aic.Enhancer(model, license_key, config)
+    print(f"\nEnhancer created and initialized: {config}")
 
-    # Create processor context
-    proc_ctx = processor.get_context()
-    print(f"  Audio delay: {proc_ctx.get_audio_delay()} samples")
+    # Create enhancer context
+    enhancer_context = enhancer.get_context()
+    print(f"  Audio delay: {enhancer_context.get_audio_delay()} samples")
 
     # Process mono audio
     audio_block = np.zeros(config.block_size, dtype=np.float32)
@@ -59,37 +59,35 @@ async def main():
     print(f"  First 5: {audio_block[:5]}")
 
     # Process asynchronously
-    audio_processed = await processor.process_async(audio_block)
+    audio_processed = await asyncio.to_thread(enhancer.process, audio_block)
 
     print("\nAfter processing:")
     print(f"  First 5: {audio_processed[:5]}")
 
-    # Concurrent processing example
-    print("\nProcessing 4 mono blocks concurrently...")
+    # Blocks from one stream must be processed sequentially.
+    print("\nProcessing 4 mono blocks in order...")
     blocks = [np.random.randn(config.block_size).astype(np.float32) for _ in range(4)]
-    results = await asyncio.gather(
-        *[processor.process_async(block) for block in blocks]
-    )
-    print(f"  Processed {len(results)} blocks concurrently")
+    results = [await asyncio.to_thread(enhancer.process, block) for block in blocks]
+    print(f"  Processed {len(results)} blocks")
     print(f"  Each result shape: {results[0].shape}")
 
     # Test parameter adjustment
     print("\nAdjusting parameters...")
-    proc_ctx.set_parameter(aic.ProcessorParameter.EnhancementLevel, 0.8)
-    level = proc_ctx.get_parameter(aic.ProcessorParameter.EnhancementLevel)
+    enhancer_context.set_parameter(aic.EnhancerParameter.EnhancementLevel, 0.8)
+    level = enhancer_context.get_parameter(aic.EnhancerParameter.EnhancementLevel)
     print(f"  Enhancement level set to: {level:.2f}")
 
-    # Reset processor state
-    print("\nReset processor context...")
-    proc_ctx.reset()
-    print("  Processor state reset")
+    # Reset enhancer state
+    print("\nReset enhancer context...")
+    enhancer_context.reset()
+    print("  Enhancer state reset")
 
-    # End the telemetry session explicitly instead of waiting for the processor to be collected
+    # End the telemetry session explicitly instead of waiting for the enhancer to be collected
     print("\nTerminate telemetry session...")
-    await processor.terminate_session_async()
-    print("  Processor telemetry session terminated")
+    await asyncio.to_thread(enhancer.terminate_session)
+    print("  Enhancer telemetry session terminated")
 
-    # Voice activity detection uses a separate VadAsync; see examples/vad.py.
+    # Voice activity detection uses a separate Vad; see examples/vad.py.
 
 
 if __name__ == "__main__":

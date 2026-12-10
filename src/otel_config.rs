@@ -1,14 +1,14 @@
 use pyo3::prelude::*;
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 
-/// OpenTelemetry configuration for a Processor or Vad.
+/// Per-instance OpenTelemetry configuration.
 ///
-/// Pass to Processor, ProcessorAsync, Vad, or VadAsync to control telemetry per instance.
-/// When no OtelConfig is provided, telemetry is configured according to the runtime
-/// environment (e.g. the AIC_SDK_OTEL_ENABLE environment variable).
+/// Pass as otel_config to override the SDK's environment-based telemetry defaults.
+/// When no configuration is provided, telemetry follows the runtime environment
+/// (e.g. the AIC_SDK_OTEL_ENABLE environment variable).
 ///
 /// Example:
-///     >>> processor = Processor(model, license_key, otel_config=OtelConfig(enable=True, session_id="my-session"))
+///     >>> enhancer = Enhancer(model, license_key, otel_config=OtelConfig(enable=True, session_id="my-session"))
 #[gen_stub_pyclass]
 #[pyclass(module = "aic_sdk", get_all, set_all, from_py_object)]
 #[derive(Clone)]
@@ -42,11 +42,13 @@ impl OtelConfig {
         }
     }
 
-    fn __repr__(&self) -> String {
-        format!(
-            "OtelConfig(enable={}, session_id={:?}, export_interval_ms={})",
-            self.enable, self.session_id, self.export_interval_ms
-        )
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        Ok(format!(
+            "OtelConfig(enable={}, session_id={}, export_interval_ms={})",
+            self.enable.into_pyobject(py)?.repr()?,
+            (&self.session_id).into_pyobject(py)?.repr()?,
+            self.export_interval_ms,
+        ))
     }
 }
 

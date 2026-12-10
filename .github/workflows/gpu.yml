@@ -1,0 +1,67 @@
+name: GPU Tests
+
+# Runs the CUDA batch enhancer test on the GPU runner, with cuBLAS and cuDNN from the
+# package's `cuda` extra.
+#
+# Pull requests that change the batch enhancer, the CUDA setup or this workflow trigger
+# it. Manual runs need the workflow on the default branch.
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - ".github/workflows/gpu.yml"
+      - "Cargo.lock"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "python/aic_sdk/experimental/**"
+      - "src/experimental/**"
+      - "tests/test_batch_enhancer.py"
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  AIC_SDK_LICENSE: ${{ secrets.AIC_SDK_LICENSE }}
+
+jobs:
+  cuda:
+    name: CUDA
+    # Pull requests from forks get neither the license nor the GPU runner.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ vars.GPU_RUNNER }}
+    env:
+      # Fails the CUDA test instead of skipping it when the backend is missing.
+      AIC_TESTING_GPU_TESTS: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: nvidia-smi
+      # The GPU runner image comes without rustup. This installs a pinned rustup-init, checked
+      # against the hash published next to it (rustup-init.sha256).
+      - run: |
+          set -euo pipefail
+          rustup_init="$RUNNER_TEMP/rustup-init"
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --retry 3 \
+            --output "$rustup_init" \
+            https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init
+          echo "b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55  $rustup_init" |
+            sha256sum --check --quiet
+          chmod +x "$rustup_init"
+          "$rustup_init" --default-toolchain none -y
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      # The toolchain rust-toolchain.toml pins.
+      - run: rustup toolchain install
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install dependencies and build
+        run: |
+          uv sync --group dev --extra cuda
+          uvx maturin develop
+      - name: Run the CUDA batch enhancer test
+        run: uv run --extra cuda pytest tests/test_batch_enhancer.py -k cuda -v
